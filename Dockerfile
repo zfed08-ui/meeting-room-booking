@@ -14,6 +14,7 @@ COPY alembic.ini .
 COPY alembic ./alembic
 COPY README.md .
 COPY tests ./tests
+COPY pyproject.toml .
 COPY openapi.yaml .
 COPY DECISIONS.md .
 USER appuser

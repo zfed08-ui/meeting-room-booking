@@ -1,18 +1,64 @@
-from src.security import password_hash
-from src.domain import DomainError
+from datetime import date
 
-def test_password_hash_is_deterministic():
-    assert password_hash("abc") == password_hash("abc")
+import httpx
+import pytest
 
-def test_password_hash_does_not_equal_plaintext():
-    assert password_hash("secret") != "secret"
+from src.calendar import ProductionCalendar
+from src.services.booking import body_hash
 
-def test_domain_error_keeps_status_and_code():
-    err=DomainError(409,"SLOT_TAKEN","occupied")
-    assert err.status==409 and err.code=="SLOT_TAKEN"
 
-def test_domain_error_details_default_to_empty():
-    assert DomainError(404,"NOT_FOUND","missing").details == []
+def test_hash_ignores_key_order():
+    assert body_hash({"a": 1, "b": 2}) == body_hash({"b": 2, "a": 1})
 
-def test_password_hash_changes_with_input():
-    assert password_hash("alice-secret") != password_hash("bob-secret")
+
+def test_hash_changes_with_body():
+    assert body_hash({"a": 1}) != body_hash({"a": 2})
+
+
+@pytest.mark.asyncio
+async def test_calendar_cache():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, text="0")
+
+    calendar = ProductionCalendar(httpx.MockTransport(handler))
+    try:
+        assert await calendar.is_working_day(date(2035, 1, 1)) == (True, False)
+        assert await calendar.is_working_day(date(2035, 1, 1)) == (True, False)
+        assert len(calls) == 1
+    finally:
+        await calendar.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_4xx_does_not_retry():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(404)
+
+    calendar = ProductionCalendar(httpx.MockTransport(handler))
+    try:
+        assert await calendar.is_working_day(date(2035, 1, 1)) == (True, True)
+        assert len(calls) == 1
+    finally:
+        await calendar.close()
+
+
+@pytest.mark.asyncio
+async def test_calendar_5xx_retries():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(500 if len(calls) < 3 else 200, text="0")
+
+    calendar = ProductionCalendar(httpx.MockTransport(handler))
+    try:
+        assert await calendar.is_working_day(date(2035, 1, 1)) == (True, False)
+        assert len(calls) == 3
+    finally:
+        await calendar.close()

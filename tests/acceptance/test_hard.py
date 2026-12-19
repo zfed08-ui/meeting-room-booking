@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 
-from .conftest import assert_error_shape, idem, slot
+from .conftest import assert_error_shape, idem, next_working_day, slot
 
 pytestmark = pytest.mark.asyncio
 
@@ -116,10 +116,14 @@ async def test_same_key_different_body_is_conflict(alice, resource):
     """
     key = {"Idempotency-Key": str(uuid4())}
 
-    first = await alice.post("/bookings", json=slot(resource["id"], hour=10), headers=key)
+    first = await alice.post(
+        "/bookings", json=slot(resource["id"], hour=10), headers=key
+    )
     assert first.status_code == 201
 
-    second = await alice.post("/bookings", json=slot(resource["id"], hour=15), headers=key)
+    second = await alice.post(
+        "/bookings", json=slot(resource["id"], hour=15), headers=key
+    )
 
     assert second.status_code == 409, (
         f"Ожидался 409, получен {second.status_code}. Хранить один только ключ "
@@ -141,8 +145,9 @@ async def test_service_survives_calendar_outage(alice, booking_payload, calendar
     Признак приблизительных данных передаётся клиенту честно.
     """
     await calendar("fail")
+    payload = slot(booking_payload["resource_id"], day=next_working_day(40))
 
-    response = await alice.post("/bookings", json=booking_payload, headers=idem())
+    response = await alice.post("/bookings", json=payload, headers=idem())
 
     assert response.status_code == 201, (
         f"Календарь лёг, сервис ответил {response.status_code}. Недоступность "
@@ -154,7 +159,9 @@ async def test_service_survives_calendar_outage(alice, booking_payload, calendar
     )
 
 
-async def test_slow_calendar_does_not_hang_the_request(alice, booking_payload, calendar):
+async def test_slow_calendar_does_not_hang_the_request(
+    alice, booking_payload, calendar
+):
     """
     Календарь отвечает через 30 секунд.
 
@@ -162,9 +169,10 @@ async def test_slow_calendar_does_not_hang_the_request(alice, booking_payload, c
     клиента, а не свойство чужого сервера.
     """
     await calendar("slow")
+    payload = slot(booking_payload["resource_id"], day=next_working_day(50))
 
     started = time.monotonic()
-    response = await alice.post("/bookings", json=booking_payload, headers=idem())
+    response = await alice.post("/bookings", json=payload, headers=idem())
     elapsed = time.monotonic() - started
 
     assert elapsed < 15, (
