@@ -222,11 +222,48 @@ def assert_error_shape(body: dict[str, Any], expected_code: str | None = None) -
             f"Ожидался code={expected_code}, получен {error['code']}"
         )
 
+
 @pytest.fixture
 def slot_payload():
     def make(resource_id):
         day = next_working_day()
         starts = datetime.combine(day, time(10, 0), tzinfo=MSK)
-        return {"resource_id": resource_id, "starts_at": starts.isoformat(),
-                "ends_at": (starts + timedelta(hours=1)).isoformat()}
+        return {
+            "resource_id": resource_id,
+            "starts_at": starts.isoformat(),
+            "ends_at": (starts + timedelta(hours=1)).isoformat(),
+        }
+
     return make
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def isolate_bookings(anon):
+    """Clean dedicated test users via HTTP, including promotions on cancel."""
+
+    async def cleanup():
+        for _ in range(100):
+            changed = False
+            for username in USERS:
+                token = await _token(anon, username)
+                headers = {"Authorization": f"Bearer {token}"}
+                for state in ("pending", "confirmed"):
+                    response = await anon.get(
+                        "/bookings",
+                        params={"status": state, "limit": 100},
+                        headers=headers,
+                    )
+                    assert response.status_code == 200
+                    for booking in response.json()["data"]:
+                        result = await anon.post(
+                            f"/bookings/{booking['id']}/cancel", headers=headers
+                        )
+                        assert result.status_code == 200
+                        changed = True
+            if not changed:
+                return
+        pytest.fail("Не удалось очистить активные брони тестовых пользователей")
+
+    await cleanup()
+    yield
+    await cleanup()
